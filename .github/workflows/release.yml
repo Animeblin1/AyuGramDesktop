@@ -484,6 +484,15 @@ jobs:
           nproc
           free -g
           df -h
+          # The final link of AyuGram alone wants more RAM than the runner has;
+          # without swap the OOM killer takes the runner down mid-link (the
+          # 'runner lost communication' failure). Swap keeps it alive instead.
+          sudo fallocate -l 10G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -g
+          df -h
           docker run --rm \
             -u "$(id -u)" \
             -v "$PWD/AyuGramDesktop:/usr/src/tdesktop" \
