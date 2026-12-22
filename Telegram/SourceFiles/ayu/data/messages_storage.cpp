@@ -20,11 +20,11 @@
 namespace AyuMessages {
 
 template<typename DerivedMessage>
-std::vector<AyuMessageBase> convertToBase(const std::vector<DerivedMessage> &messages) {
+std::vector<AyuMessageBase> convertToBase(std::vector<DerivedMessage> &&messages) {
 	std::vector<AyuMessageBase> based;
 	based.reserve(messages.size());
-	for (const auto &msg : messages) {
-		based.push_back(static_cast<AyuMessageBase>(msg));
+	for (auto &msg : messages) {
+		based.emplace_back(std::move(static_cast<AyuMessageBase&>(msg)));
 	}
 	return based;
 }

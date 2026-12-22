@@ -37,8 +37,11 @@ rpl::producer<> updates() {
 
 std::shared_ptr<const Cache> cache;
 
-std::unordered_map<long long, std::unordered_map<int64, bool>> filteredMessages;
-std::unordered_set<BareId> dialogsWithHiddenBlockedMessages; // purely for show / hide filtered messages
+// The same peer and message ids can exist in several accounts. Cache only
+// live objects; HistoryItem destruction removes the entry before address reuse.
+enum class Result { Visible, Filtered, Blocked };
+using Results = std::unordered_map<const HistoryItem*, Result>;
+std::unordered_map<const PeerData*, Results> filteredMessages;
 
 std::shared_ptr<const Cache> buildCache() {
 	const auto filters = AyuDatabase::getAllRegexFilters();
@@ -95,7 +98,6 @@ void rebuildCache() {
 		std::lock_guard filteredLock(filteredMessagesMutex);
 		cache = std::move(next);
 		filteredMessages.clear();
-		dialogsWithHiddenBlockedMessages.clear();
 	}
 }
 
@@ -143,31 +145,32 @@ std::shared_ptr<const Cache> snapshot() {
 
 std::optional<bool> isFiltered(not_null<HistoryItem*> item) {
 	std::lock_guard lock(filteredMessagesMutex);
-	auto dialogIt = filteredMessages.find(item->history()->peer->id.value);
+	auto dialogIt = filteredMessages.find(item->history()->peer.get());
 
 	if (dialogIt == filteredMessages.end()) {
 		return std::nullopt;
 	}
 
-	const auto it = dialogIt->second.find(item->id.bare);
+	const auto it = dialogIt->second.find(item.get());
 	if (it == dialogIt->second.end()) {
 		return std::nullopt;
 	}
 
-	return it->second;
+	// Block status is checked before this lookup and can change independently.
+	if (it->second == Result::Blocked) {
+		return std::nullopt;
+	}
+	return it->second == Result::Filtered;
 }
 
 bool hasFilteredMessages(not_null<PeerData*> peer) {
 	std::lock_guard lock(filteredMessagesMutex);
-	if (dialogsWithHiddenBlockedMessages.contains(peer->id.value)) {
-		return true;
-	}
-	const auto dialogIt = filteredMessages.find(peer->id.value);
+	const auto dialogIt = filteredMessages.find(peer.get());
 	if (dialogIt == filteredMessages.end()) {
 		return false;
 	}
 	for (const auto &entry : dialogIt->second) {
-		if (entry.second) {
+		if (entry.second != Result::Visible) {
 			return true;
 		}
 	}
@@ -176,7 +179,7 @@ bool hasFilteredMessages(not_null<PeerData*> peer) {
 
 void putHiddenBlockedMessage(not_null<HistoryItem*> item) {
 	std::lock_guard lock(filteredMessagesMutex);
-	dialogsWithHiddenBlockedMessages.insert(item->history()->peer->id.value);
+	filteredMessages[item->history()->peer.get()][item.get()] = Result::Blocked;
 }
 
 void putFiltered(
@@ -190,27 +193,36 @@ void putFiltered(
 	}
 
 	std::lock_guard filteredLock(filteredMessagesMutex);
-	filteredMessages[item->history()->peer->id.value][item->id.bare] = res;
+	auto &results = filteredMessages[item->history()->peer.get()];
+	results[item.get()] = res ? Result::Filtered : Result::Visible;
 	if (group && res) {
 		for (const auto& groupItem : group->items) {
-			filteredMessages[item->history()->peer->id.value][groupItem->id.bare] = true;
+			results[groupItem.get()] = Result::Filtered;
 		}
 	}
 }
 
 void invalidateSingle(not_null<HistoryItem*> item) {
-	const auto dialogIt = filteredMessages.find(item->history()->peer->id.value);
+	const auto dialogIt = filteredMessages.find(item->history()->peer.get());
 
 	if (dialogIt == filteredMessages.end()) {
 		return;
 	}
 
-	const auto it = dialogIt->second.find(item->id.bare);
+	const auto it = dialogIt->second.find(item.get());
 	if (it == dialogIt->second.end()) {
 		return;
 	}
 
 	dialogIt->second.erase(it);
+	if (dialogIt->second.empty()) {
+		filteredMessages.erase(dialogIt);
+	}
+}
+
+void forget(not_null<HistoryItem*> item) {
+	std::lock_guard lock(filteredMessagesMutex);
+	invalidateSingle(item);
 }
 
 void invalidate(not_null<HistoryItem*> item) {

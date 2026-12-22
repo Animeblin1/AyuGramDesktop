@@ -39,6 +39,8 @@ private:
 	QString _currentLangId;
 	QString _baseLangId;
 	QJsonDocument _document;
+	QByteArray _documentDigest;
+	QString _documentLangId;
 	bool _applying = false;
 	rpl::lifetime _lifetime;
 };

@@ -7,14 +7,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/clip/media_clip_reader.h"
 
-#include "media/clip/media_clip_ffmpeg.h"
+#include "base/invoke_queued.h"
+#include "base/random.h"
+#include "core/file_location.h"
+#include "logs.h"
 #include "media/clip/media_clip_check_streaming.h"
+#include "media/clip/media_clip_ffmpeg.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/painter.h"
-#include "core/file_location.h"
-#include "base/random.h"
-#include "base/invoke_queued.h"
-#include "logs.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QAbstractEventDispatcher>
@@ -47,11 +47,13 @@ QImage PrepareFrame(
 		&& (request.outer != request.frame);
 	const auto needRounding = (request.radius != ImageRoundRadius::None);
 	const auto colorizing = (request.colored.alpha() != 0);
+	// The decoder already supplies premultiplied pixels for transparent frames.
 	if (!needResize
 		&& !needOuterFill
-		&& !hasAlpha
+		&& (!hasAlpha || request.keepAlpha)
 		&& !needRounding
 		&& !colorizing) {
+		cache = QImage();
 		return original;
 	}
 
@@ -106,7 +108,7 @@ QImage PrepareFrame(
 		}
 		const auto position = QPoint((outerw - framew) / (2 * factor), (outerh - frameh) / (2 * factor));
 		if (needResize) {
-			PainterHighQualityEnabler hq(p);
+			auto hq = PainterHighQualityEnabler(p);
 
 			const auto dst = QRect(position, QSize(framew / factor, frameh / factor));
 			const auto src = QRect(0, 0, original.width(), original.height());
@@ -581,11 +583,12 @@ public:
 	bool renderFrame() {
 		Expects(_request.valid());
 
+		// Drop the prepared alias before the decoder checks for unique storage.
+		frame()->prepared = QImage();
 		if (!_implementation->renderFrame(frame()->original, frame()->alpha, frame()->index, _request.frame)) {
 			return false;
 		}
 		frame()->original.setDevicePixelRatio(_request.factor);
-		frame()->prepared = QImage();
 		frame()->prepared = PrepareFrame(
 			_request,
 			frame()->original,

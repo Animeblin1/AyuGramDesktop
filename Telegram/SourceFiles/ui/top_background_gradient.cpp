@@ -9,19 +9,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <algorithm>
 
-#include "apiwrap.h"
 #include "api/api_peer_colors.h"
-#include "data/data_emoji_statuses.h"
+#include "apiwrap.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/data_credits.h"
+#include "data/data_emoji_statuses.h"
 #include "data/data_peer.h"
 #include "data/data_star_gift.h"
-#include "data/stickers/data_custom_emoji.h"
 #include "main/main_session.h"
 #include "ui/empty_userpic.h"
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
-#include "ui/text/custom_emoji_helper.h"
+
 #include "styles/style_layers.h"
 
 // AyuGram includes
@@ -314,6 +314,7 @@ AvatarGradient AvatarGradientColorsFor(not_null<PeerData*> peer) {
 	}
 	auto view = peer->createUserpicView();
 	const auto key = peer->userpicUniqueKey(view);
+	constexpr auto kMaxCachedGradients = 512;
 	static auto cached = base::flat_map<InMemoryKey, AvatarGradient>();
 	const auto it = cached.find(key);
 	if (it != cached.end()) {
@@ -380,10 +381,12 @@ AvatarGradient AvatarGradientColorsFor(not_null<PeerData*> peer) {
 		}
 	} else {
 		// Letter avatar: derive the gradient from its two colors.
-		const auto index = Ui::EmptyUserpic::ColorIndex(peer->id.value);
-		const auto bg = Ui::EmptyUserpic::UserpicColor(index);
+		const auto bg = Ui::EmptyUserpic::UserpicColor(peer->colorIndex());
 		result = std::make_pair(bg.color1->c, bg.color2->c);
 		return result;
+	}
+	if (cached.size() >= kMaxCachedGradients) {
+		cached.clear();
 	}
 	cached.emplace(key, result);
 	return result;

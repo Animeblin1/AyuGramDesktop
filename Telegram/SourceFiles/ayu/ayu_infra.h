@@ -6,8 +6,16 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+#include "base/basic_types.h"
+
+namespace Ui {
+class RpWidget;
+} // namespace Ui
+
 namespace AyuInfra {
 
 void init();
+[[nodiscard]] bool memoryPressure();
+void onWindowHidden(not_null<Ui::RpWidget*> widget, Fn<void()> trim);
 
 }

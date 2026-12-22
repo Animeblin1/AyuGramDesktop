@@ -1,5 +1,59 @@
 # Changelog
 
+## 7.5.3 - 2026-12-11
+
+- Updated the application base to Telegram Desktop 7.5.3 ahead of an AyuGram
+  release of it: crafting a gift bought on-chain straight from the craft list,
+  voice messages recorded without the muted start and fades, AV1 video in
+  calls, animated stickers on the macOS Touch Bar, stricter image and SVG
+  decoding, Mini App write access sent only when allowed, and many crash
+  fixes. It includes this fork's fix for a streaming player or audio track
+  used after an update handler destroys it, now taken by Telegram Desktop.
+- The AyuGram updater keeps checking for updates over HTTP only; Telegram
+  Desktop's new switch to MTProto for MTProto-only proxies does not apply.
+- `lib_ui` comes from this fork's copy of AyuGram's branch with Telegram
+  Desktop 7.5.3 (`947266b`) merged in; `codegen` and `lib_tl` did not move.
+- 7.5.2 was not published: its macOS build could not get a runner.
+
+## 7.5.2 - 2026-12-08
+
+- Updated the application base to Telegram Desktop 7.5.2 (through 7.5.1)
+  ahead of an AyuGram release of it: News channels chosen by folders, hiding
+  channels from For You, automatic translation of For You posts, News in a
+  separate window, a volume slider in the call audio menu, formulas painted
+  with `tmath` and Markdown parsed with `tmarkdown` instead of MicroTeX and
+  cmark-gfm, and many crash fixes.
+- `lib_ui` drops the custom `Painter` class; AyuGram's own painting code now
+  uses `QPainter` and the `Ui::DrawTextLeft` / `Ui::DrawPixmapLeft` helpers.
+- `lib_ui` comes from this fork's copy of AyuGram's branch with Telegram
+  Desktop 7.5.2 (`de9212a`) merged in; `codegen` and `lib_tl` did not move.
+
+## 7.5.0 - 2026-12-04
+
+- Updated the application base to Telegram Desktop 7.5.0 ahead of an AyuGram
+  release of it: on-device voice message transcription and live dictation
+  backed by `tinyasr` and `tinylid` speech models, Dictation settings, sending
+  trimmed voice messages with only the kept audio and levels, Transcription
+  moved under Speakers and Camera, source channel shown on forwarded News
+  posts, and fixes for crashes closing boxes with their top menu open and
+  concurrent OpenAL device list reads.
+- `lib_ui` comes from this fork's copy of AyuGram's branch with Telegram
+  Desktop 7.5.0 (`0213b59`) merged in; `codegen` stays on its 7.4.7 branch,
+  and `lib_tl` did not move.
+
+## 7.4.7 - 2026-11-27
+
+- Updated the application base to Telegram Desktop 7.4.7 ahead of an AyuGram
+  release of it: text on Windows is antialiased like in other modern
+  applications again, with the system font when font smoothing is off;
+  a streamed video restarts cleanly after a failed part and falls back to the
+  software decoder when a hardware one fails to open; account pictures show
+  in the macOS 27 tray menu; links open without auto-login while the
+  application is locked; long formulas render again; and fixes to checklists,
+  chat export, the debug log and connection recovery.
+- `lib_ui` and `codegen` come from this fork's copies of AyuGram's branches
+  with Telegram Desktop 7.4.7 merged in; `lib_tl` did not move.
+
 ## 7.4.6 - 2026-11-24
 
 - Updated the application base to Telegram Desktop 7.4.6 ahead of an AyuGram

@@ -36,14 +36,14 @@ public:
 	void start();
 
 	[[nodiscard]] const std::unordered_set<ID> &developers() const {
-		if (!initialized) {
+		if (!_hasDevelopers) {
 			return default_developers;
 		}
 		return _developers;
 	}
 
 	[[nodiscard]] const std::unordered_set<ID> &channels() const {
-		if (!initialized) {
+		if (!_hasOfficialChannels) {
 			return default_channels;
 		}
 		return _officialChannels;
@@ -88,10 +88,11 @@ private:
 	void gotResponse();
 	void gotFailure(QNetworkReply::NetworkError e);
 	void clearSentRequest();
-	bool handleResponse(const QByteArray &response);
-	bool applyResponse(const QByteArray &response);
+	bool handleResponse(QByteArray response);
+	bool applyResponse(QByteArray response);
 
-	bool initialized = false;
+	bool _hasDevelopers = false;
+	bool _hasOfficialChannels = false;
 
 	std::unordered_set<ID> _developers = {};
 	std::unordered_set<ID> _officialChannels = {};

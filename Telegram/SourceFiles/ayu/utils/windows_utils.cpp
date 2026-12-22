@@ -15,6 +15,27 @@
 #include <propvarutil.h>
 #include <ShlObj_core.h>
 
+bool WindowsMemoryPressure() {
+	// Sample on demand, not on a background timer. Hysteresis prevents churn
+	// when dropping decoded frames moves us back across the low watermark.
+	static thread_local auto nextCheck = crl::time(0);
+	static thread_local auto low = false;
+	const auto now = crl::now();
+	if (now >= nextCheck) {
+		nextCheck = now + 2000;
+		auto status = MEMORYSTATUSEX{};
+		status.dwLength = sizeof(status);
+		if (GlobalMemoryStatusEx(&status)) {
+			constexpr auto kGiB = 1024ULL * 1024 * 1024;
+			const auto threshold = low
+				? std::min(status.ullTotalPhys / 4, 4 * kGiB)
+				: std::min(status.ullTotalPhys / 5, 3 * kGiB);
+			low = status.ullAvailPhys < threshold;
+		}
+	}
+	return low;
+}
+
 void processIcon(QString shortcut, QString iconPath) {
 	if (!QFile::exists(shortcut)) {
 		return;

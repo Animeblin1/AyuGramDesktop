@@ -85,4 +85,27 @@ assert.match(json, /QJsonDocument::fromJson/, 'json pretty check present');
 // Handoff test-agent prediction must cover the widened set.
 assert.match(handoff, /IsTextLikePreviewFile|LooksLikeMarkdownFile/);
 
-console.log('PASS: phase-1 doc preview source-contract check (not runtime).');
+const web = read('Telegram/SourceFiles/ayu/ui/document_preview.cpp');
+const plugin = read('Telegram/SourceFiles/ayu/ui/boxes/plugin_info_box.cpp');
+const widget = read('Telegram/SourceFiles/history/view/media/history_view_html_widget.cpp');
+const widgetHeader = read('Telegram/SourceFiles/history/view/media/history_view_html_widget.h');
+for (const source of [common, widget, widgetHeader]) {
+  assert.doesNotMatch(source, /^(?:<<<<<<<|=======|>>>>>>>)/m);
+}
+assert.match(common, /line = line\.trimmed\(\)/, 'indented fences count too');
+assert.doesNotMatch(fence, /text\.split\(/, 'do not allocate a list of every line');
+assert.match(web, /WebFilePreview\(const QString &url[^}]*}[\s\S]*?setupBrowser\(\);\s*navigate\(\);/);
+assert.match(web, /QObject::disconnect\(_widgetDestroyed\);\s*_browserLifetime\.destroy\(\);/);
+assert.equal(web.match(/raw->bindSession\(peer\)/g)?.length, 2);
+assert.match(web, /sessionChanges\([\s\S]*?close\(\);\s*}, _browserLifetime\)/);
+assert.doesNotMatch(web, /session\(\)\.lifetime\(\)\.add|file\.readAll\(/);
+assert.match(plugin, /QTemporaryFile\([\s\S]*?file\.flush\(\)[\s\S]*?file\.close\(\);[\s\S]*?showMarkdown\(/);
+assert.doesNotMatch(plugin, /QFile::remove|entryList\(|controller->lifetime\(\)/);
+assert.match(plugin, /\.sessionWindow = base::make_weak/);
+assert.match(plugin, /Ui::Text::Link\(entryName, 1\)/);
+assert.match(controller, /IsReadableLocalFile\(QFileInfo\(_options\.sourcePath\)\)/);
+assert.match(widget, /_deferred = std::move\(descriptor\);[\s\S]*?if \(hasHeavyPart\(\)\)/);
+assert.match(widget, /crl::guard\(this, \[this\] \{ cardClicked\(\);/);
+assert.match(widget, /Tgw::PaintStoppedBadge\(/);
+assert.match(widget, /drawCardPill\(p, context, card, tr::ayu_WidgetsOnClick/);
+console.log('PASS: document, plugin and widget preview source contracts (not runtime).');

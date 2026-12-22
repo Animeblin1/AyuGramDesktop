@@ -7,3 +7,4 @@
 #pragma once
 
 void reloadAppIconFromTaskBar();
+[[nodiscard]] bool WindowsMemoryPressure();

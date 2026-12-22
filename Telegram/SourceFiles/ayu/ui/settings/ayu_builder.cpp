@@ -19,6 +19,8 @@
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
 
+#include <cstdlib>
+
 namespace Settings::AyuBuilder {
 namespace {
 
@@ -240,11 +242,13 @@ void AyuSectionBuilder::addSlider(SliderArgs &&args) {
 				label->setText(formatLabel(args.current));
 			}
 
+			const auto steps = args.steps;
+			const auto convert = [=](int index) {
+				return indexToValue ? indexToValue(index) : index;
+			};
 			slider->setPseudoDiscrete(
-				args.steps,
-				[=](int index) {
-					return indexToValue ? indexToValue(index) : index;
-				},
+				steps,
+				convert,
 				args.current,
 				[=](int value) {
 					if (formatLabel) {
@@ -264,16 +268,17 @@ void AyuSectionBuilder::addSlider(SliderArgs &&args) {
 				});
 			if (value) {
 				std::move(value) | rpl::on_next([=](int current) {
-					int index = 0;
-					for (; index != args.steps; ++index) {
-						if ((indexToValue ? indexToValue(index) : index) == current) {
-							break;
+					// Legacy values between stops keep their actual label and setting.
+					auto index = 0;
+					auto distance = std::abs(int64(current) - convert(0));
+					for (auto i = 1; distance && i < steps; ++i) {
+						const auto diff = std::abs(int64(current) - convert(i));
+						if (diff < distance) {
+							index = i;
+							distance = diff;
 						}
 					}
-					if (index == args.steps) {
-						return;
-					}
-					slider->setValue(index / float64(args.steps - 1));
+					slider->setValue(index / float64(steps - 1));
 					if (formatLabel) {
 						label->setText(formatLabel(current));
 					}

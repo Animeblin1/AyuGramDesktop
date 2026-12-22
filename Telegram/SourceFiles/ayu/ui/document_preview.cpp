@@ -3,6 +3,7 @@
 #include "ayu/ayu_settings.h"
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "data/data_peer.h"
+#include "main/main_account.h"
 #include "main/main_session.h"
 #include "ui/widgets/rp_window.h"
 #include "ui/widgets/labels.h"
@@ -20,8 +21,6 @@
 
 namespace Ayu {
 namespace {
-
-constexpr auto kMaxBytes = qint64(32) * 1024 * 1024;
 
 // WebView window for untrusted local documents: the page body is served
 // from an in-memory data stream, and the navigation policy pins the
@@ -54,9 +53,22 @@ public:
 			.safe = true,
 		});
 		setupBrowser();
+		navigate();
 	}
 
-	~WebFilePreview() override = default;
+	~WebFilePreview() override {
+		QObject::disconnect(_widgetDestroyed);
+		_browserLifetime.destroy();
+	}
+
+	void bindSession(PeerData *peer) {
+		if (peer) {
+			peer->session().account().sessionChanges(
+			) | rpl::take(1) | rpl::on_next([this] {
+				close();
+			}, _browserLifetime);
+		}
+	}
 
 	[[nodiscard]] bool ready() const {
 		return _browser && _browser->valid() && _browser->widget();
@@ -87,7 +99,7 @@ private:
 				return navigationAllowed(url, newWindow);
 			});
 		_browser->setNavigationDoneHandler([=](bool success) {
-			if (!success && !_isLocal) {
+			if (!success) {
 				showError();
 			}
 		});
@@ -110,21 +122,21 @@ private:
 			return Webview::DataResult::Done;
 		});
 		const auto widget = _browser->widget();
-		QObject::connect(widget, &QObject::destroyed, this, [=] {
-			if (_isLocal) {
-				showError();
-			}
-		});
+		_widgetDestroyed = QObject::connect(
+			widget,
+			&QObject::destroyed,
+			this,
+			[this] { showError(); });
 		body()->sizeValue() | rpl::on_next([=](QSize size) {
 			if (const auto widget = _browser->widget()) {
 				widget->setGeometry(QRect(QPoint(), size));
 			}
-		}, lifetime());
+		}, _browserLifetime);
 		widget->show();
 	}
 
 	void navigate() {
-		if (!_browser || !_browser->valid()) {
+		if (!ready()) {
 			return;
 		}
 		if (_isLocal) {
@@ -175,8 +187,10 @@ private:
 	std::string _id;
 	QString _remoteUrl;
 	bool _isLocal = true;
-	std::unique_ptr<Webview::Window> _browser;
 	Ui::FlatLabel *_error = nullptr;
+	std::unique_ptr<Webview::Window> _browser;
+	QMetaObject::Connection _widgetDestroyed;
+	rpl::lifetime _browserLifetime;
 };
 
 [[nodiscard]] std::unique_ptr<WebFilePreview> CreateLocalPreview(
@@ -216,9 +230,7 @@ bool TryShowPdfPreview(const QString &path, PeerData *peer) {
 		return false;
 	}
 	const auto raw = preview.get();
-	if (peer) {
-		peer->session().lifetime().add(crl::guard(raw, [=] { raw->close(); }));
-	}
+	raw->bindSession(peer);
 	if (AyuSettings::getInstance().streamerMode()) {
 		AyuFeatures::StreamerMode::hideWidgetWindow(raw);
 	}
@@ -230,7 +242,10 @@ bool TryShowPdfPreview(const QString &path, PeerData *peer) {
 #endif // Q_OS_WIN
 }
 
-bool TryShowWebPreview(const QString &path, const QString &title) {
+bool TryShowWebPreview(
+		const QString &path,
+		const QString &title,
+		PeerData *peer) {
 #ifdef Q_OS_WIN
 	constexpr auto kMaxBytes = 8 * 1024 * 1024;
 	const auto suffix = QFileInfo(path).suffix().toLower();
@@ -241,8 +256,9 @@ bool TryShowWebPreview(const QString &path, const QString &title) {
 	if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxBytes) {
 		return false;
 	}
-	const auto bytes = file.readAll();
-	if (file.error() != QFileDevice::NoError
+	const auto bytes = file.read(kMaxBytes + 1);
+	if (file.error() != QFileDevice::NoError || !file.atEnd()
+		|| bytes.size() > kMaxBytes
 		|| bytes.left(8 * 1024).indexOf(char(0)) >= 0) {
 		return false;
 	}
@@ -252,6 +268,7 @@ bool TryShowWebPreview(const QString &path, const QString &title) {
 		return false;
 	}
 	const auto raw = preview.get();
+	raw->bindSession(peer);
 	if (AyuSettings::getInstance().streamerMode()) {
 		AyuFeatures::StreamerMode::hideWidgetWindow(raw);
 	}
@@ -265,7 +282,7 @@ bool TryShowWebPreview(const QString &path, const QString &title) {
 
 bool TryShowHtmlPreview(const QString &path, PeerData *peer) {
 #ifdef Q_OS_WIN
-	return TryShowWebPreview(path, QFileInfo(path).fileName());
+	return TryShowWebPreview(path, QFileInfo(path).fileName(), peer);
 #else
 	return false;
 #endif // Q_OS_WIN

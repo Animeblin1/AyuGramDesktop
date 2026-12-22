@@ -17,6 +17,9 @@ namespace Ayu {
 [[nodiscard]] bool TryOpenLinkInWebview(const QString &url);
 
 // For local html files: opens them in a sandboxed WebView window.
-[[nodiscard]] bool TryShowWebPreview(const QString &path, const QString &title);
+[[nodiscard]] bool TryShowWebPreview(
+	const QString &path,
+	const QString &title,
+	PeerData *peer = nullptr);
 
 } // namespace Ayu

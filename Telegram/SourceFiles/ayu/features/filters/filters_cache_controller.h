@@ -51,6 +51,7 @@ void putFiltered(
 	bool res,
 	const std::shared_ptr<const Cache> &matchedCache);
 
+void forget(not_null<HistoryItem*> item);
 void invalidate(not_null<HistoryItem*> item);
 
 }

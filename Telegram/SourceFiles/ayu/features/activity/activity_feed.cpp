@@ -21,20 +21,16 @@ struct Entry {
 	crl::time until = 0;
 };
 
-rpl::event_stream<> &ChangedStream() {
-	static rpl::event_stream<> stream;
-	return stream;
-}
-
 struct Feed {
+	rpl::event_stream<PeerId> changed;
 	base::flat_map<std::tuple<PeerId, PeerId, MsgId>, Entry> entries;
 	base::Timer timer{ [=] {
 		const auto now = crl::now();
-		auto changed = false;
+		auto expired = false;
 		for (auto i = entries.begin(); i != entries.end();) {
 			if (i->second.until <= now) {
 				i = entries.erase(i);
-				changed = true;
+				expired = true;
 			} else {
 				++i;
 			}
@@ -42,27 +38,37 @@ struct Feed {
 		if (entries.empty()) {
 			timer.cancel();
 		}
-		if (changed) {
-			ChangedStream().fire({});
+		if (expired) {
+			changed.fire({});
 		}
 	} };
 };
 
-Feed &SessionFeed(not_null<UserData*> user) {
+auto &Feeds() {
 	static base::flat_map<Main::Session*, Feed*> feeds;
-	const auto session = &user->session();
+	return feeds;
+}
+
+Feed *FindFeed(not_null<UserData*> user) {
+	const auto &feeds = Feeds();
+	const auto i = feeds.find(&user->session());
+	return (i != feeds.end()) ? i->second : nullptr;
+}
+
+Feed &SessionFeed(Main::Session *session) {
+	auto &feeds = Feeds();
 	auto &feed = feeds[session];
 	if (!feed) {
 		feed = session->lifetime().make_state<Feed>();
 		AyuSettings::getInstance().liveUserActivityValue(
-		) | rpl::on_next([=](bool enabled) {
-			if (!enabled) {
+		) | rpl::skip(1) | rpl::on_next([=](bool enabled) {
+			if (!enabled && !feed->entries.empty()) {
 				feed->entries.clear();
 				feed->timer.cancel();
+				feed->changed.fire({});
 			}
-			ChangedStream().fire({});
 		}, session->lifetime());
-		session->lifetime().add([=] { feeds.erase(session); });
+		session->lifetime().add([=] { Feeds().erase(session); });
 	}
 	return *feed;
 }
@@ -81,15 +87,13 @@ void HandleSendAction(
 	if (!AyuSettings::getInstance().liveUserActivity() || !when) {
 		return;
 	}
-	auto &feed = SessionFeed(from);
 	if (cancel) {
-		if (feed.entries.erase(std::tuple{ from->id, where->id, topic })) {
-			ChangedStream().fire({});
-		}
+		ClearActivity(from, where, topic);
 		return;
 	} else if (actionText.isEmpty()) {
 		return;
 	}
+	auto &feed = SessionFeed(&from->session());
 	auto &entry = feed.entries[{ from->id, where->id, topic }];
 	entry.activity.text = where->isUser()
 		? actionText
@@ -102,14 +106,18 @@ void HandleSendAction(
 	if (!feed.timer.isActive()) {
 		feed.timer.callEach(1000);
 	}
-	ChangedStream().fire({});
+	feed.changed.fire_copy(from->id);
 }
 
 std::optional<Activity> CurrentActivity(not_null<UserData*> user) {
 	if (!AyuSettings::getInstance().liveUserActivity()) {
 		return std::nullopt;
 	}
-	const auto &entries = SessionFeed(user).entries;
+	const auto feed = FindFeed(user);
+	if (!feed) {
+		return std::nullopt;
+	}
+	const auto &entries = feed->entries;
 	const auto now = crl::now();
 	const Entry *latest = nullptr;
 	for (const auto &[key, entry] : entries) {
@@ -126,17 +134,18 @@ void ClearActivity(
 		not_null<UserData*> from,
 		not_null<PeerData*> where,
 		MsgId topic) {
-	auto &feed = SessionFeed(from);
+	const auto feed = FindFeed(from);
 	const auto key = std::tuple{ from->id, where->id, topic };
-	const auto i = feed.entries.find(key);
-	if (i != feed.entries.end()) {
-		feed.entries.erase(i);
-		ChangedStream().fire({});
+	if (feed && feed->entries.erase(key)) {
+		if (feed->entries.empty()) {
+			feed->timer.cancel();
+		}
+		feed->changed.fire_copy(from->id);
 	}
 }
 
-rpl::producer<> ActivityChanged() {
-	return ChangedStream().events();
+rpl::producer<PeerId> ActivityChanged(Main::Session &session) {
+	return SessionFeed(&session).changed.events();
 }
 
 } // namespace Ayu::ActivityFeed

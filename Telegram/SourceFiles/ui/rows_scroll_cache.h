@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "base/timer.h"
 #include "base/flat_map.h"
+#include "base/timer.h"
 
 namespace Ui {
 
@@ -32,22 +32,27 @@ public:
 			QSize physicalSize,
 			int ratio,
 			PaintToImage &&paintToImage) {
-		if ((_images.size() > kLimit || _memory > kMemoryLimit)
-			&& !_images.contains(rowId)) {
-			clear();
-		}
 		if (const auto i = _images.find(rowId)
 			; i != end(_images) && i->second.size() == physicalSize) {
 			p.drawImage(0, 0, i->second);
 			return;
 		}
+		invalidate(rowId);
 		auto image = QImage(physicalSize, QImage::Format_RGB32);
 		image.setDevicePixelRatio(ratio);
 		paintToImage(image);
 		p.drawImage(0, 0, image);
-		auto &slot = _images[rowId];
-		_memory += image.sizeInBytes() - slot.sizeInBytes();
-		slot = std::move(image);
+		const auto bytes = image.sizeInBytes();
+		if (image.isNull() || bytes > kMemoryLimit) {
+			return;
+		}
+		// Painting may have re-entered the cache for the same row.
+		invalidate(rowId);
+		if (_images.size() >= kLimit || _memory + bytes > kMemoryLimit) {
+			clear();
+		}
+		_memory += bytes;
+		_images.emplace(rowId, std::move(image));
 	}
 
 	void invalidate(uint64 rowId);

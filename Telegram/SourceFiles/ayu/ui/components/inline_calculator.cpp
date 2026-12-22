@@ -42,14 +42,9 @@ private:
 		}
 	}
 
-	[[nodiscard]] bool atEnd() const {
-		skipSpacesConst();
+	[[nodiscard]] bool atEnd() {
+		skipSpaces();
 		return _p == _end;
-	}
-
-	void skipSpacesConst() const {
-		// const view only, safe to ignore constness for skipping
-		const_cast<Parser*>(this)->skipSpaces();
 	}
 
 	bool match(QChar ch) {
@@ -189,9 +184,9 @@ private:
 		while (_p != _end && (_p->isLetterOrNumber() || *_p == '_')) {
 			++_p;
 		}
-		const auto name = QString(start, _p - start);
+		const auto name = QStringView(start, _p - start);
 		const auto equals = [&](const char16_t *word) {
-			return name.compare(QString(word), Qt::CaseInsensitive) == 0;
+			return name.compare(QStringView(word), Qt::CaseInsensitive) == 0;
 		};
 		if (equals(u"pi")) {
 			out = kPi;
@@ -214,11 +209,11 @@ private:
 	}
 
 	static bool applyFunction(
-			const QString &name,
+			QStringView name,
 			double arg,
 			double &out) {
 		const auto equals = [&](const char16_t *word) {
-			return name.compare(QString(word), Qt::CaseInsensitive) == 0;
+			return name.compare(QStringView(word), Qt::CaseInsensitive) == 0;
 		};
 		double next = 0;
 		if (equals(u"sqrt")) {
@@ -321,9 +316,8 @@ void SetupInlineCalculator(
 }
 
 QString FormatMathResult(double value) {
-	const auto rounded = std::round(value);
-	if (std::abs(value - rounded) < 1e-9 && std::abs(value) < 1e15) {
-		return QString::number(rounded, 'f', 0);
+	if (value == std::round(value) && std::abs(value) < 1e15) {
+		return QString::number(value, 'f', 0);
 	}
 	return QString::number(value, 'g', 12);
 }
@@ -332,7 +326,9 @@ bool EvaluateMathExpression(
 		const QString &expression,
 		double &result) {
 	auto text = expression;
-	text.replace(',', '.');
+	if (text.contains(',')) {
+		text.replace(',', '.');
+	}
 	auto parser = Parser(text);
 	double value = 0.;
 	if (!parser.evaluate(value)) {

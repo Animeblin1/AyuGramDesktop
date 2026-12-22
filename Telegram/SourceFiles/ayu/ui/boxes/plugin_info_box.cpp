@@ -12,6 +12,7 @@
 #include "base/zlib_help.h"
 #include "boxes/abstract_box.h"
 #include "core/application.h"
+#include "core/click_handler_types.h"
 #include "core/file_utilities.h"
 #include "core/ui_integration.h"
 #include "data/data_document.h"
@@ -20,6 +21,7 @@
 #include "data/data_session.h"
 #include "data/stickers/data_stickers_set.h"
 #include "iv/iv_instance.h"
+#include "iv/markdown/iv_markdown_common.h"
 #include "lang/lang_keys.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "history/view/media/history_view_sticker_player.h"
@@ -52,7 +54,7 @@
 #include <QFile>
 #include <QPainterPath>
 #include <QRegularExpression>
-#include <QStandardPaths>
+#include <QTemporaryFile>
 
 #include <algorithm>
 #include <array>
@@ -66,35 +68,23 @@ void PreviewTextInIv(
 		not_null<Window::SessionController*> controller,
 		const QString &name,
 		const QString &text) {
-	const auto fence = text.contains(u"```"_q) ? u"~~~~"_q : u"```"_q;
-	const auto ext = name.lastIndexOf(QChar('.'));
-	const auto lang = (ext >= 0 && ext + 1 < name.size())
-		? name.mid(ext + 1).toLower()
-		: QString();
-	const auto body = fence + lang + QChar('\n') + text + QChar('\n') + fence;
-
-	const auto dir = QDir(
-		QStandardPaths::writableLocation(QStandardPaths::TempLocation)
-		+ u"/ayu_preview"_q);
-	if (!dir.exists()) {
-		QDir().mkpath(dir.absolutePath());
-	}
-	static auto counter = 0;
-	const auto path = dir.filePath(
-		u"preview_%1_%2.md"_q.arg(++counter).arg(name.section('.', 0, 0)));
-	auto file = QFile(path);
-	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-		|| file.write(body.toUtf8()) != body.toUtf8().size()) {
+	const auto body = Iv::Markdown::ConvertTextLikePreviewSource(
+		name,
+		text).toUtf8();
+	auto file = QTemporaryFile(QDir::temp().filePath(u"ayu_preview_XXXXXX.md"_q));
+	if (!file.open() || file.write(body) != body.size() || !file.flush()) {
 		Ui::Toast::Show(tr::ayu_PluginCodeFail(tr::now));
 		return;
 	}
-	// ponytail: the IV viewer reads and parses the file synchronously
-	// inside showMarkdown, so the temp copy can be removed right away;
-	// sweep leftovers from crashed sessions too.
-	Core::App().iv().showMarkdown(path, QVariant());
-	QFile::remove(path);
-	for (const auto &entry : dir.entryList(QDir::Files)) {
-		QFile::remove(dir.filePath(entry));
+	// IV reads synchronously; the temporary file owns cleanup on all exits.
+	file.close();
+	const auto context = ClickHandlerContext{
+		.sessionWindow = base::make_weak(controller.get()),
+	};
+	if (!Core::App().iv().showMarkdown(
+			file.fileName(),
+			QVariant::fromValue(context))) {
+		Ui::Toast::Show(tr::ayu_PluginCodeFail(tr::now));
 	}
 }
 
@@ -126,8 +116,8 @@ void PreviewArchiveEntry(
 		not_null<Window::SessionController*> controller,
 		const QString &pluginPath,
 		const QString &entryName) {
-	const auto reader = std::make_shared<zlib::FileToRead>(
-		ReadArchiveBounded(pluginPath, 1024 * 1024));
+	const auto archive = ReadArchiveBounded(pluginPath, 1024 * 1024);
+	const auto reader = std::make_shared<zlib::FileToRead>(archive);
 	if (reader->locateFile(
 			entryName.toUtf8().constData(),
 			zlib::kCaseInsensitive) != UNZ_OK) {
@@ -169,17 +159,18 @@ void ShowArchiveContents(
 		box->setTitle(tr::ayu_PluginArchiveContents());
 		for (const auto &fileName : *entries) {
 			const auto entryName = fileName;
+			const auto text = IsTextLikeArchiveEntry(entryName);
 			const auto row = box->addRow(object_ptr<Ui::FlatLabel>(
 				box,
-				rpl::single(entryName
-					+ (IsTextLikeArchiveEntry(entryName)
-						? QString()
-						: u" (бинарный файл)"_q)),
+				rpl::single(text
+					? Ui::Text::Link(entryName, 1)
+					: TextWithEntities{ entryName + u" (бинарный файл)"_q }),
 				st::boxLabel));
-			if (IsTextLikeArchiveEntry(entryName)) {
-				row->setLink(1, std::make_shared<LambdaClickHandler>([=] {
-					PreviewArchiveEntry(controller, pluginPath, entryName);
-				}));
+			if (text) {
+				row->setLink(1, std::make_shared<LambdaClickHandler>(
+					crl::guard(controller, [=] {
+						PreviewArchiveEntry(controller, pluginPath, entryName);
+					})));
 			}
 		}
 	}));
@@ -382,6 +373,7 @@ void FillPluginInfoBox(
 			}) | rpl::take(1) | rpl::on_next([=] {
 				createPlayer();
 			}, widget->lifetime());
+			media->automaticLoad(stickerDoc->stickerSetOrigin(), nullptr);
 		}
 
 		widget->paintRequest(
@@ -746,27 +738,8 @@ void ShowPluginInfoBox(
 					 {
 					 });
 
-		if (!doc) {
-			showBox(std::move(*shared), nullptr);
-			return;
-		}
-
-		const auto media = doc->createMediaView();
-		media->checkStickerLarge();
-
-		if (media->loaded()) {
-			showBox(std::move(*shared), doc);
-			return;
-		}
-
-		rpl::single() | rpl::then(
-			session->downloaderTaskFinished()
-		) | rpl::filter([=] {
-			return media->loaded();
-		}) | rpl::take(1) | rpl::on_next([=] {
-			showBox(std::move(*shared), doc);
-		}, controller->lifetime());
-		media->automaticLoad(doc->stickerSetOrigin(), nullptr);
+		// Only the icon widget should wait for the media download.
+		showBox(std::move(*shared), (doc && doc->sticker()) ? doc : nullptr);
 	})).fail(crl::guard(controller, [=](const MTP::Error &)
 	{
 		showBox(std::move(*shared), nullptr);

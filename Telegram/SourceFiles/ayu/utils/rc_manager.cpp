@@ -15,6 +15,7 @@ namespace {
 constexpr auto kPrimaryUrl = "https://update.ayugram.one/rc/current/desktop2";
 constexpr auto kExteraUrl = "https://api.exteragram.app/api/v1/profiles/compact";
 constexpr auto kFetchTimeout = 15 * 1000;
+constexpr qint64 kMaxConfigBytes = 16 * 1024 * 1024;
 
 }
 
@@ -59,19 +60,20 @@ void RCManager::sendRequest() {
 	auto request = QNetworkRequest(QUrl(url));
 	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 	request.setTransferTimeout(kFetchTimeout);
-	_reply = _manager->get(request);
-	connect(_reply,
-			&QNetworkReply::finished,
-			[=]
-			{
-				gotResponse();
-			});
-	connect(_reply,
-			&QNetworkReply::errorOccurred,
-			[=](auto e)
-			{
-				gotFailure(e);
-			});
+	const auto reply = _manager->get(request);
+	_reply = reply;
+	// Check actual buffered bytes even if Content-Length is missing or compressed.
+	reply->setReadBufferSize(kMaxConfigBytes + 1);
+	connect(reply, &QNetworkReply::readyRead, this, [=] {
+		if (_reply == reply && reply->bytesAvailable() > kMaxConfigBytes) {
+			reply->abort();
+		}
+	});
+	connect(reply, &QNetworkReply::finished, this, [=] {
+		if (_reply == reply) {
+			gotResponse();
+		}
+	});
 }
 
 bool RCManager::tryRetryWithExteraFallback() {
@@ -90,27 +92,35 @@ void RCManager::gotResponse() {
 		return;
 	}
 
-	const auto response = _reply->readAll();
+	const auto error = _reply->error();
+	const auto size = _reply->bytesAvailable();
+	if (error != QNetworkReply::NoError || size <= 0 || size > kMaxConfigBytes) {
+		clearSentRequest();
+		gotFailure(error != QNetworkReply::NoError ? error : QNetworkReply::UnknownContentError);
+		return;
+	}
+	auto response = _reply->read(size);
 	clearSentRequest();
 
-	if (!handleResponse(response)) {
-		LOG(("RCManager: Error bad map size: %1").arg(response.size()));
+	if (response.size() != size || !handleResponse(std::move(response))) {
+		LOG(("RCManager: Invalid map, size: %1").arg(size));
 		gotFailure(QNetworkReply::UnknownContentError);
 	}
 }
 
-bool RCManager::handleResponse(const QByteArray &response) {
+bool RCManager::handleResponse(QByteArray response) {
 	try {
-		return applyResponse(response);
+		return applyResponse(std::move(response));
 	} catch (...) {
 		LOG(("RCManager: Failed to apply response"));
 		return false;
 	}
 }
 
-bool RCManager::applyResponse(const QByteArray &response) {
+bool RCManager::applyResponse(QByteArray response) {
 	auto error = QJsonParseError{0, QJsonParseError::NoError};
 	const auto document = QJsonDocument::fromJson(response, &error);
+	response.clear();
 	if (error.error != QJsonParseError::NoError) {
 		LOG(("RCManager: Failed to parse JSON, error: %1"
 		).arg(error.errorString()));
@@ -128,33 +138,43 @@ bool RCManager::applyResponse(const QByteArray &response) {
 	const auto supporterChannels = root.value("supporterChannels").toArray();
 	const auto customBadges = root.value("customBadges").toArray();
 
-	_developers.clear();
-	_officialChannels.clear();
-	_supporters.clear();
-	_supporterChannels.clear();
-	_customBadges.clear();
+	auto hasMap = false;
+	for (const auto key : { "developers", "officialChannels", "supporters", "supporterChannels", "customBadges" }) {
+		const auto value = root.value(key);
+		if (value.isUndefined()) continue;
+		if (!value.isArray()) return false;
+		hasMap = true;
+	}
+	if (!hasMap) return false;
+
+	// Build the replacement before changing the last good configuration.
+	decltype(_developers) nextDevelopers;
+	decltype(_officialChannels) nextOfficialChannels;
+	decltype(_supporters) nextSupporters;
+	decltype(_supporterChannels) nextSupporterChannels;
+	decltype(_customBadges) nextCustomBadges;
 
 	for (const auto &developer : developers) {
 		if (const auto id = developer.toVariant().toLongLong()) {
-			_developers.insert(id);
+			nextDevelopers.insert(id);
 		}
 	}
 
 	for (const auto &channel : officialChannels) {
 		if (const auto id = channel.toVariant().toLongLong()) {
-			_officialChannels.insert(id);
+			nextOfficialChannels.insert(id);
 		}
 	}
 
 	for (const auto &supporter : supporters) {
 		if (const auto id = supporter.toVariant().toLongLong()) {
-			_supporters.insert(id);
+			nextSupporters.insert(id);
 		}
 	}
 
 	for (const auto &channel : supporterChannels) {
 		if (const auto id = channel.toVariant().toLongLong()) {
-			_supporterChannels.insert(id);
+			nextSupporterChannels.insert(id);
 		}
 	}
 
@@ -181,31 +201,37 @@ bool RCManager::applyResponse(const QByteArray &response) {
 		if (const auto text = badgeData.value("text").toString(); !text.isEmpty()) {
 			customBadge.text = text;
 		}
-		_customBadges[id] = customBadge;
+		nextCustomBadges[id] = std::move(customBadge);
 	}
 
-	if (const auto donateUsername = root.value("donateUsername"); donateUsername.isString()) {
-		if (const auto value = donateUsername.toString(); !value.isEmpty()) {
-			_donateUsername = value;
-		}
-	}
-	if (const auto donateAmountUsd = root.value("donateAmountUsd"); donateAmountUsd.isString()) {
-		if (const auto value = donateAmountUsd.toString(); !value.isEmpty()) {
-			_donateAmountUsd = value;
-		}
-	}
-	if (const auto donateAmountTon = root.value("donateAmountTon"); donateAmountTon.isString()) {
-		if (const auto value = donateAmountTon.toString(); !value.isEmpty()) {
-			_donateAmountTon = value;
-		}
-	}
-	if (const auto donateAmountRub = root.value("donateAmountRub"); donateAmountRub.isString()) {
-		if (const auto value = donateAmountRub.toString(); !value.isEmpty()) {
-			_donateAmountRub = value;
-		}
-	}
+	const auto username = root.value("donateUsername").toString();
+	const auto usd = root.value("donateAmountUsd").toString();
+	const auto ton = root.value("donateAmountTon").toString();
+	const auto rub = root.value("donateAmountRub").toString();
 
-	initialized = true;
+	// A partial fallback response must not erase unrelated lists.
+	if ((!developers.isEmpty() && nextDevelopers.empty())
+		|| (!officialChannels.isEmpty() && nextOfficialChannels.empty())
+		|| (!supporters.isEmpty() && nextSupporters.empty())
+		|| (!supporterChannels.isEmpty() && nextSupporterChannels.empty())
+		|| (!customBadges.isEmpty() && nextCustomBadges.empty())) {
+		return false;
+	}
+	if (root.contains("developers")) {
+		_developers.swap(nextDevelopers);
+		_hasDevelopers = true;
+	}
+	if (root.contains("officialChannels")) {
+		_officialChannels.swap(nextOfficialChannels);
+		_hasOfficialChannels = true;
+	}
+	if (root.contains("supporters")) _supporters.swap(nextSupporters);
+	if (root.contains("supporterChannels")) _supporterChannels.swap(nextSupporterChannels);
+	if (root.contains("customBadges")) _customBadges.swap(nextCustomBadges);
+	if (!username.isEmpty()) _donateUsername = username;
+	if (!usd.isEmpty()) _donateAmountUsd = usd;
+	if (!ton.isEmpty()) _donateAmountTon = ton;
+	if (!rub.isEmpty()) _donateAmountRub = rub;
 
 	LOG(("RCManager: Loaded %1 developers, %2 official channels"
 	).arg(_developers.size()).arg(_officialChannels.size()));
@@ -230,9 +256,10 @@ void RCManager::clearSentRequest() {
 	if (!reply) {
 		return;
 	}
-	disconnect(reply, &QNetworkReply::finished, nullptr, nullptr);
-	disconnect(reply, &QNetworkReply::errorOccurred, nullptr, nullptr);
-	reply->abort();
+	disconnect(reply, nullptr, this, nullptr);
+	if (!reply->isFinished()) {
+		reply->abort();
+	}
 	reply->deleteLater();
 }
 

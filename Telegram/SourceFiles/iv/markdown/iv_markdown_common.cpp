@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "iv/markdown/iv_markdown_common.h"
 #include "iv/markdown/iv_markdown_parse.h"
+
 #include "base/basic_types.h"
 
 #include <QtCore/QFileInfo>
@@ -244,20 +245,13 @@ constexpr auto kCsvMaxColumns = 40;
 	return out;
 }
 
-[[nodiscard]] int PureFenceRun(const QString &line, QChar ch) {
+[[nodiscard]] int PureFenceRun(QStringView line, QChar ch) {
+	line = line.trimmed();
 	auto run = 0;
 	while (run < line.size() && line[run] == ch) {
 		++run;
 	}
-	if (run == 0) {
-		return 0;
-	}
-	for (auto i = run; i < line.size(); ++i) {
-		if (!line[i].isSpace()) {
-			return 0;
-		}
-	}
-	return run;
+	return (run == line.size()) ? run : 0;
 }
 
 [[nodiscard]] QString FenceCode(const QString &text, const QString &language) {
@@ -265,7 +259,14 @@ constexpr auto kCsvMaxColumns = 40;
 	// long as the opener, so pick the char with the smaller pure-run max.
 	auto backticks = 0;
 	auto tildes = 0;
-	for (const auto &line : text.split(QChar('\n'))) {
+	// Avoid allocating a QString per line for large, newline-heavy files.
+	auto start = qsizetype(0);
+	for (auto i = qsizetype(0); i <= text.size(); ++i) {
+		if (i < text.size() && text[i] != '\n' && text[i] != '\r') {
+			continue;
+		}
+		const auto line = QStringView(text).mid(start, i - start);
+		start = i + 1;
 		backticks = std::max(backticks, PureFenceRun(line, QChar(0x60)));
 		tildes = std::max(tildes, PureFenceRun(line, QChar(0x7E)));
 	}

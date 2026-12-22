@@ -85,15 +85,15 @@ void BuildWheelStep(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.id = u"ayu/wheelScrollStep"_q,
 		.title = tr::ayu_WheelScrollStep(),
 		.steps = ((400 - 50) / 10) + 1,
-		.current = settings->wheelScrollStep() - 50,
+		.current = settings->wheelScrollStep(),
+		.indexToValue = [](int index) { return 50 + index * 10; },
 		.onChanged = [=](int val) {
-			AyuSettings::getInstance().setWheelScrollStep(val + 50);
+			AyuSettings::getInstance().setWheelScrollStep(val);
 		},
 		.formatLabel = [](int val) {
-			return QString::number(val + 50) + u" %"_q;
+			return QString::number(val) + u" %"_q;
 		},
-		.value = settings->wheelScrollStepValue()
-			| rpl::map([](int value) { return value - 50; }),
+		.value = settings->wheelScrollStepValue(),
 	});
 }
 

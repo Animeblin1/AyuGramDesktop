@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_status_label.h"
 
+#include "base/unixtime.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -14,14 +15,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
-#include "data/data_user.h"
 #include "lang/lang_keys.h"
 #include "ayu/features/activity/activity_feed.h"
 #include "main/main_session.h"
-#include "ui/widgets/labels.h"
 #include "ui/text/text_utilities.h"
-#include "ui/basic_click_handlers.h"
-#include "base/unixtime.h"
+#include "ui/widgets/labels.h"
 
 #include "styles/style_info.h"
 
@@ -116,12 +114,15 @@ StatusLabel::StatusLabel(
 			refresh();
 		}, _lifetime);
 	}
-	// Ayu: live user activity ("typing — «Chat»") replaces the usual
-	// status, subscribe to its changes.
-	Ayu::ActivityFeed::ActivityChanged(
-	) | rpl::on_next([=] {
-		refresh();
-	}, _lifetime);
+	if (_peer->isUser()) {
+		Ayu::ActivityFeed::ActivityChanged(
+			_peer->session()
+		) | rpl::on_next([=](PeerId id) {
+			if (!id || id == _peer->id) {
+				refresh();
+			}
+		}, _lifetime);
+	}
 }
 
 void StatusLabel::setOnlineCount(int count) {

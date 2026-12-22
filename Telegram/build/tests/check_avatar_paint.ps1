@@ -14,4 +14,16 @@ $mini = [regex]::Match($dialogs, '(?s)if \(const auto user = _miniSender->asUser
 if ($mini -notmatch 'onlineIndicator\(\)' -or $mini -notmatch 'p\.save\(\)' -or $mini -notmatch 'p\.restore\(\)') {
     throw 'Mini badge must obey the toggle and preserve painter state.'
 }
-Write-Output 'PASS: nullable sender and online-badge painter source invariants (not a GUI runtime test).'
+$gradient = Get-Content -Raw (Join-Path $root 'Telegram/SourceFiles/ui/top_background_gradient.cpp')
+if (!$gradient.Contains('UserpicColor(peer->colorIndex())')) {
+    throw 'Letter avatar gradient must match the peer color used by PeerData.'
+}
+if ($gradient -notmatch 'cached\.size\(\) >= kMaxCachedGradients\)\s*\{\s*cached\.clear\(\);') {
+    throw 'Avatar color cache must be bounded.'
+}
+$feed = Get-Content -Raw (Join-Path $root 'Telegram/SourceFiles/ayu/features/activity/activity_feed.cpp')
+$getter = [regex]::Match($feed, '(?s)std::optional<Activity> CurrentActivity.*?(?=void ClearActivity)').Value
+if (!$getter.Contains('FindFeed(user)') -or $getter.Contains('SessionFeed(') -or $feed.Contains('static rpl::event_stream')) {
+    throw 'Activity lookup must not create subscriptions or broadcast across sessions.'
+}
+Write-Output 'PASS: avatar paint, gradient cache and activity isolation source invariants (not a GUI runtime test).'

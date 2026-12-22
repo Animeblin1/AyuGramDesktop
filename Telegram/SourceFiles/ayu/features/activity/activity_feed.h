@@ -13,6 +13,10 @@
 class PeerData;
 class UserData;
 
+namespace Main {
+class Session;
+} // namespace Main
+
 namespace Ayu::ActivityFeed {
 
 struct Activity {
@@ -44,6 +48,7 @@ void ClearActivity(
 [[nodiscard]] std::optional<Activity> CurrentActivity(
 	not_null<UserData*> user);
 
-[[nodiscard]] rpl::producer<> ActivityChanged();
+// An empty id invalidates all active statuses in this session.
+[[nodiscard]] rpl::producer<PeerId> ActivityChanged(Main::Session &session);
 
 } // namespace Ayu::ActivityFeed

@@ -7,7 +7,7 @@
 int main() {
 	const auto check = [](const char16_t *expression, double expected) {
 		auto result = 0.;
-		if (!Ayu::EvaluateMathExpression(QString(expression), result)
+		if (!Ayu::EvaluateMathExpression(QString::fromUtf16(expression), result)
 			|| std::abs(result - expected) > 1e-9) {
 			std::abort();
 		}
@@ -19,6 +19,10 @@ int main() {
 	check(u"2^3^2", 512.);
 	check(u"sqrt(9)+abs(-4)", 7.);
 	check(u"1,5+2.5", 4.);
+	if (Ayu::FormatMathResult(1e-10).toDouble() != 1e-10
+			|| Ayu::FormatMathResult(-1e-10).toDouble() != -1e-10) {
+		std::abort();
+	}
 	for (const auto &expression : {
 		QString(u"1/0"),
 		QString(u"sqrt(-1)"),

@@ -12,6 +12,7 @@
 #include "lang/lang_instance.h"
 #include "storage/localstorage.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QSaveFile>
@@ -59,6 +60,8 @@ AyuLanguage *AyuLanguage::currentInstance() {
 
 namespace {
 
+constexpr qint64 kMaxLanguageBytes = 8 * 1024 * 1024;
+
 QString NormalizeLanguage(QString id) {
 	id = id.toLower();
 	if (langMapping.contains(id)) id = langMapping[id];
@@ -99,6 +102,8 @@ void AyuLanguage::syncLanguage() {
 	_currentLangId = id;
 	_baseLangId = baseId;
 	_document = QJsonDocument();
+	_documentDigest.clear();
+	_documentLangId.clear();
 	if (id.isEmpty() || id == u"en"_q) return;
 	loadCachedLanguage();
 	fetchLanguage(id);
@@ -117,9 +122,16 @@ void AyuLanguage::loadCachedLanguage() {
 		if (id.isEmpty()) continue;
 		QFile file(getCachePath(id));
 		if (!file.open(QIODevice::ReadOnly)) continue;
-		const auto doc = QJsonDocument::fromJson(file.readAll());
+		const auto size = file.size();
+		if (size <= 0 || size > kMaxLanguageBytes) continue;
+		auto data = file.read(size);
+		if (data.size() != size || !file.atEnd()) continue;
+		const auto doc = QJsonDocument::fromJson(data);
 		if (!ValidLanguage(doc)) continue;
 		_document = doc;
+		_documentDigest = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+		data.clear();
+		_documentLangId = id;
 		LOG(("Loading AyuGram language: %1").arg(id));
 		applyLanguageJson(doc);
 		return;
@@ -152,19 +164,46 @@ void AyuLanguage::fetchLanguage(const QString &id, bool mirror) {
 	request.setTransferTimeout(10000);
 	const auto reply = networkManager.get(request);
 	_chkReply = reply;
+	// Leave room for one extra byte so an oversized reply cannot stall at the cap.
+	reply->setReadBufferSize(kMaxLanguageBytes + 1);
+	connect(reply, &QNetworkReply::readyRead, this, [=] {
+		if (_chkReply == reply && reply->bytesAvailable() > kMaxLanguageBytes) {
+			reply->abort();
+		}
+	});
 	connect(reply, &QNetworkReply::finished, this, [=] {
 		reply->deleteLater();
 		if (_chkReply != reply) return;
 		_chkReply = nullptr;
-		const auto data = reply->readAll();
-		const auto doc = QJsonDocument::fromJson(data);
-		if (reply->error() == QNetworkReply::NoError && ValidLanguage(doc)) {
-			saveCachedLanguage(data, id);
-			_document = doc;
-			applyLanguageJson(doc);
-		} else if (!mirror) {
+		const auto size = reply->bytesAvailable();
+		if (reply->error() == QNetworkReply::NoError
+				&& size > 0 && size <= kMaxLanguageBytes) {
+			auto data = reply->read(size);
+			if (data.size() == size) {
+				const auto digest = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+				if (digest == _documentDigest) {
+					if (id != _documentLangId) {
+						saveCachedLanguage(data, id);
+						_documentLangId = id;
+					}
+					return;
+				}
+				const auto doc = QJsonDocument::fromJson(data);
+				if (ValidLanguage(doc)) {
+					saveCachedLanguage(data, id);
+					data.clear();
+					_document = doc;
+					_documentDigest = digest;
+					_documentLangId = id;
+					applyLanguageJson(doc);
+					return;
+				}
+			}
+		}
+		if (!mirror) {
 			fetchLanguage(id, true);
-		} else if (!_baseLangId.isEmpty() && id != _baseLangId) {
+		} else if (!_baseLangId.isEmpty() && id != _baseLangId
+				&& _documentLangId != _currentLangId) {
 			fetchLanguage(_baseLangId);
 		} else {
 			LOG(("AyuGram language unavailable: %1").arg(id));
@@ -174,9 +213,9 @@ void AyuLanguage::fetchLanguage(const QString &id, bool mirror) {
 
 void AyuLanguage::applyLanguageJson(QJsonDocument doc) {
 	const auto json = doc.object();
-	for (const QString &brokenKey : json.keys()) {
-		auto key = qsl("ayu_") + brokenKey;
-		auto val = json.value(brokenKey).toString().replace(qsl("&amp;"), qsl("&"));
+	for (auto i = json.constBegin(); i != json.constEnd(); ++i) {
+		auto key = qsl("ayu_") + i.key();
+		auto val = i.value().toString().replace(qsl("&amp;"), qsl("&"));
 
 		if (val.isEmpty() || key.endsWith("_Android")) {
 			continue;
