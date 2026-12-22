@@ -53,10 +53,12 @@ jobs:
           test -n "$version"
           sha=$(git -C "$SRC" rev-parse HEAD)
           key=$( { sha256sum "$SRC/Telegram/build/prepare/prepare.py"; printf '%s\n%s\n' "$sdk" "$TBUILD"; } | sha256sum | cut -d' ' -f1)
-          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
+          {
+            echo "sdk=$sdk"
+            echo "version=$version"
+            echo "sha=$sha"
+            echo "key=$key"
+          } >> "$GITHUB_OUTPUT"
       - name: Install Visual Studio ATL component
         run: |
           $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
@@ -178,7 +180,7 @@ jobs:
           ccache --show-stats -v || true
           df -h || true
       - name: Drop superseded compiler caches
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         shell: bash
         env:
@@ -191,7 +193,7 @@ jobs:
               grep -vxF "$KEEP" | while read -r key; do gh cache delete --repo "$GITHUB_REPOSITORY" "$key"; done || true
           done
       - name: Save compiler cache
-        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.TBUILD }}\ccache

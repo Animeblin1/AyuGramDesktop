@@ -880,7 +880,7 @@ jobs:
         run: ccache --cleanup
       - name: Drop superseded compiler caches
         # Matches the save below, so a failed build still replaces its cache.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         shell: bash
         env:
@@ -899,7 +899,7 @@ jobs:
       - name: Save compiler cache
         # Saved even when the build failed: a retry then resumes from the
         # objects this run did produce instead of recompiling everything.
-        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.TBUILD }}\ccache
@@ -1068,7 +1068,7 @@ jobs:
           df -h || true
       - name: Drop superseded compiler caches
         # Matches the save below, so a failed build still replaces its cache.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         env:
           KEEP: |
@@ -1081,7 +1081,7 @@ jobs:
           done
       - name: Save compiler cache
         # Saved even when the build failed, so a retry resumes from its objects.
-        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ github.workspace }}/ccache
